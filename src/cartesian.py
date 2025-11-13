@@ -5,7 +5,9 @@ import traceback
 
 import dotenv
 import loguru
+import numpy as np
 import wandelbots_api_client.v2 as wb_api
+from scipy.spatial.transform import Rotation as R
 from wandelbots_api_client.v2.models import (
     InitializeJoggingRequest,
     MotionGroupState,
@@ -53,6 +55,23 @@ def _parse_motion_state(
     return [*state.position, *state.orientation]
 
 
+def _shortest_rotation(rot_from: list[float], rot_to: list[float]) -> list[float]:
+    """
+    Calculate the shortest rotation vector to go from rot_from to rot_to.
+
+    Args:
+        rot_from: Current rotation as [rx, ry, rz]
+        rot_to:   Target rotation as [rx, ry, rz]
+    Returns:
+        Shortest rotation vector from rot_from to rot_to as [rx, ry, rz]
+    """
+
+    R_from = R.from_rotvec(rot_from, degrees=False)
+    R_to = R.from_rotvec(rot_to, degrees=False)
+    R_rel = R_to * R_from.inv()
+    return R_rel.as_rotvec()
+
+
 def _p_control(
     current: list[float],
     target: list[float],
@@ -92,17 +111,10 @@ def _p_control(
     target_pos = target[:3]
     target_rot = target[3:]
 
-    # Check if position is within tolerance
+    # Check if position is within tolerance and compute position velocities
     pos_within_tolerance = all(
         abs(c - t) <= pos_tolerance for c, t in zip(current_pos, target_pos)
     )
-
-    # Check if rotation is within tolerance
-    rot_within_tolerance = all(
-        abs(c - t) <= rot_tolerance for c, t in zip(current_rot, target_rot)
-    )
-
-    # Calculate position velocities
     if pos_within_tolerance:
         pos_velocities = [0.0, 0.0, 0.0]
     else:
@@ -113,14 +125,16 @@ def _p_control(
             velocity = max(-max_pos_velocity, min(max_pos_velocity, velocity))
             pos_velocities.append(velocity)
 
-    # Calculate rotation velocities
+    # Check if rotation is within tolerance and compute rotation velocities
+    angular_distance = np.linalg.norm(_shortest_rotation(current_rot, target_rot))
+    rot_within_tolerance = angular_distance <= rot_tolerance
     if rot_within_tolerance:
         rot_velocities = [0.0, 0.0, 0.0]
     else:
+        angular_error = _shortest_rotation(current_rot, target_rot)
         rot_velocities = []
-        for c, t in zip(current_rot, target_rot):
-            error = t - c
-            velocity = error * gain
+        for error_component in angular_error:
+            velocity = error_component * gain
             velocity = max(-max_rot_velocity, min(max_rot_velocity, velocity))
             rot_velocities.append(velocity)
 
@@ -161,7 +175,6 @@ async def _start_jogging_control(
                 yield _req()
                 continue
 
-            # Move towards target
             if last_motion_state is None:
                 # No motion state yet: remain idle
                 yield _req()
@@ -250,7 +263,6 @@ async def _spawn_random_target():
     """Spawn random targets for the TCP to follow every n seconds."""
     try:
         while True:
-            await asyncio.sleep(2.0)
             # NOTE: The bounds need to be adjusted depending on the robot used,
             # NOTE: to avoid running in joint limits and self collision during testing.
             target = [
@@ -264,6 +276,7 @@ async def _spawn_random_target():
             global current_target
             current_target = target
             logger.info(f"New target set: {target}")
+            await asyncio.sleep(2.0)
     except asyncio.CancelledError:
         logger.info("Random target spawning cancelled")
         return

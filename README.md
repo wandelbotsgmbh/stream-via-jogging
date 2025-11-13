@@ -2,9 +2,12 @@
 
 ![kuka](./img/kuka.gif)
 
-This setup demonstrates how to **stream Cartesian target positions** to a robot using the **Wandelbots NOVA Jogging API**. As the API currently does not support direct Cartesian target streaming, we utilize the jogging functionality to achieve this. By starting a motion state stream in parallel to the jogging session, we can derive target velocities and send them to the robot. This is done via a simple P-controller that adjusts the robot's TCP velocity based on the difference between the current position and the desired target.
+This setup demonstrates how to **stream Cartesian target positions** to a robot using the **Wandelbots NOVA Jogging API**. As the API currently does not support direct target streaming, we utilize the jogging functionality to achieve this. By starting a motion state stream in parallel to the jogging session, we can derive target velocities and send them to the robot. This is done via a simple P-controller that adjusts the robot's TCP or joint velocity based on the difference between the current state and the desired target.
 
-This approach could easily be to joint level targets as well, by modifying the target generation and velocity calculation accordingly.
+The implementation includes two variants:
+
+- `src/cartesian.py`: Streams Cartesian target positions.
+- `src/joints.py`: Streams joint target positions.
 
 ## Setup
 
@@ -23,5 +26,7 @@ The script starts all necessary connections and streams. It generates random Car
 To run the script, execute:
 
 ```bash
-uv run run.py
+uv run src/cartesian.py # For Cartesian target streaming
+# or
+uv run src/joints.py    # For Joint target streaming
 ```
